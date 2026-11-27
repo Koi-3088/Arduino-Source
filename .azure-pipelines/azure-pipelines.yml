@@ -285,79 +285,6 @@ stages:
           publishLocation: 'pipeline'
         condition: and(succeeded(), ne('${{ parameters.buildType }}', 'PrivateBeta'))
 
-      - powershell: |
-          $ErrorActionPreference = 'Stop'
-          $version = "${{ parameters.versionMajor }}.${{ parameters.versionMinor }}.${{ parameters.versionPatch }}"
-          $buildType = "${{ parameters.buildType }}"
-          $buildDate = Get-Date -Format "yyyyMMdd"
-          $shortSha = "$(Build.SourceVersion)".Substring(0, 8)
-          $symbolsDir = "$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/$(cmake_preset)/cache-symbols"
-          $nasPath = "\\$($env:NAS_NAME)\SerialPrograms Symbols"
-          $timestamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-          $uploadError = $null
-
-          try {
-              Write-Host "Mapping network drive to NAS..."
-              net use Z: "$nasPath" /user:"$($env:NAS_USERNAME)" "$($env:NAS_PASSWORD)" /persistent:no
-              if ($LASTEXITCODE -ne 0) {
-                  throw "Failed to map network drive $nasPath"
-              }
-
-              $pdbFiles = @(Get-ChildItem -Path $symbolsDir -Filter "*.pdb" -ErrorAction SilentlyContinue)
-              if ($pdbFiles.Count -eq 0) {
-                  throw "No Windows symbols found in $symbolsDir"
-              }
-
-              Write-Host "=== Packaging Windows symbols ==="
-              $archiveName = "SerialPrograms-Windows-$version-$buildDate-$shortSha.zip"
-              Push-Location $symbolsDir
-              Compress-Archive -Path *.pdb -DestinationPath $archiveName -CompressionLevel Optimal -Force
-              Pop-Location
-
-              New-Item -ItemType Directory -Force -Path "Z:\Windows\$buildType" | Out-Null
-              Copy-Item (Join-Path $symbolsDir $archiveName) "Z:\Windows\$buildType" -Force
-              Write-Host "Windows symbols uploaded to NAS"
-          } catch {
-              $uploadError = $_
-          }
-
-          net use Z: /delete /yes 2>$null | Out-Null
-
-          if ($uploadError) {
-              $payload = @{
-                  embeds = @(@{
-                      title = "Windows Debug Symbols Upload Failed"
-                      description = "Failed to upload Windows debug symbols to the NAS:`n$uploadError"
-                      color = 15158332
-                      footer = @{ text = "Azure DevOps Pipeline" }
-                      timestamp = $timestamp
-                  })
-              } | ConvertTo-Json -Depth 10 -Compress
-              Invoke-RestMethod -Uri $env:DISCORD_SYMBOLS_WEBHOOK -Method Post -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) -ContentType "application/json; charset=utf-8" -ErrorAction SilentlyContinue | Out-Null
-              throw $uploadError
-          }
-
-          $payload = [PSCustomObject]@{
-              embeds = @([PSCustomObject]@{
-                  title = "Debug Symbols Uploaded Successfully"
-                  url = $env:NAS_DOMAIN_URL
-                  description = "**Platform:** Windows (x64, MSVC)`n**Version:** $version`n**Build ID:** $(Build.BuildId)`n**Build Type:** $buildType`n**Short commit SHA:** $shortSha`n**Date:** $buildDate`n`n**[Open NAS Symbols]($($env:NAS_DOMAIN_URL))**"
-                  color = 3066993
-                  footer = [PSCustomObject]@{ text = "Azure DevOps Pipeline" }
-                  timestamp = $timestamp
-              })
-          } | ConvertTo-Json -Depth 10 -Compress
-          Invoke-RestMethod -Uri $env:DISCORD_SYMBOLS_WEBHOOK -Method Post -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) -ContentType "application/json; charset=utf-8" -ErrorAction SilentlyContinue | Out-Null
-          Write-Host "Discord notification sent"
-        displayName: 'Upload Windows Debug Symbols to NAS'
-        condition: succeeded()
-        env:
-          NAS_USERNAME: $(NAS_USERNAME)
-          NAS_PASSWORD: $(NAS_PASSWORD)
-          NAS_NAME: $(NAS_NAME)
-          DISCORD_SYMBOLS_WEBHOOK: $(DISCORD_SYMBOLS_WEBHOOK)
-          NAS_DOMAIN_URL: $(NAS_DOMAIN_URL)
-
 ###########################################
 #         LINUX BUILD JOB                 #
 ###########################################
@@ -568,52 +495,6 @@ stages:
           publishLocation: 'pipeline'
         condition: and(succeeded(), ne('${{ parameters.buildType }}', 'PrivateBeta'))
 
-      - script: |
-          set -e
-          VERSION="${{ parameters.versionMajor }}.${{ parameters.versionMinor }}.${{ parameters.versionPatch }}"
-          BUILD_TYPE="${{ parameters.buildType }}"
-          BUILD_DATE=$(date +%Y%m%d)
-          SHORT_SHA=$(echo "$(Build.SourceVersion)" | cut -c1-8)
-          SYMBOLS_DIR="$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/$(cmake_preset)/cache-symbols"
-          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-
-          echo "=== Packaging Linux symbols ==="
-          cd "$SYMBOLS_DIR"
-          ARCHIVE="SerialPrograms-Linux-$VERSION-$BUILD_DATE-$SHORT_SHA.tar.gz"
-          tar -czf "$ARCHIVE" SerialPrograms.debug
-
-          echo "=== Uploading $ARCHIVE to the NAS ==="
-          NAS_URL="smb://${NAS_NAME}/SerialPrograms%20Symbols/Linux/${BUILD_TYPE}/${ARCHIVE}"
-          UPLOAD_OK=true
-          curl -fS --ftp-create-dirs -T "$ARCHIVE" -u "${NAS_USERNAME}:${NAS_PASSWORD}" "$NAS_URL" || UPLOAD_OK=false
-
-          if [ "$UPLOAD_OK" = true ]; then
-              echo "Linux symbols uploaded to NAS"
-              PAYLOAD=$(cat <<EOF
-          {"embeds":[{"title":"Debug Symbols Uploaded Successfully","url":"${NAS_DOMAIN_URL}","description":"**Platform:** Linux (x64, GCC)\n**Version:** ${VERSION}\n**Build ID:** $(Build.BuildId)\n**Build Type:** ${BUILD_TYPE}\n**Short commit SHA:** ${SHORT_SHA}\n**Date:** ${BUILD_DATE}\n\n**[Open NAS Symbols](${NAS_DOMAIN_URL})**","color":3066993,"footer":{"text":"Azure DevOps Pipeline"},"timestamp":"${TIMESTAMP}"}]}
-          EOF
-          )
-          else
-              PAYLOAD=$(cat <<EOF
-          {"embeds":[{"title":"Linux Debug Symbols Upload Failed","description":"Failed to upload Linux debug symbols to the NAS.","color":15158332,"footer":{"text":"Azure DevOps Pipeline"},"timestamp":"${TIMESTAMP}"}]}
-          EOF
-          )
-          fi
-          curl -sS -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_SYMBOLS_WEBHOOK" || true
-
-          if [ "$UPLOAD_OK" != true ]; then
-              echo "Linux debug symbols upload failed"
-              exit 1
-          fi
-        displayName: 'Upload Linux Debug Symbols to NAS'
-        condition: succeeded()
-        env:
-          NAS_USERNAME: $(NAS_USERNAME)
-          NAS_PASSWORD: $(NAS_PASSWORD)
-          NAS_NAME: $(NAS_NAME)
-          DISCORD_SYMBOLS_WEBHOOK: $(DISCORD_SYMBOLS_WEBHOOK)
-          NAS_DOMAIN_URL: $(NAS_DOMAIN_URL)
-
 ###########################################
 #           MACOS BUILD STAGES            #
 ###########################################
@@ -670,15 +551,45 @@ stages:
 #          UPLOAD DEBUG SYMBOLS          #
 ##########################################
 
-# Windows/Linux build hosts upload their own symbols to the NAS from their build jobs.
-# This stage only forwards the cached MacOS symbols (Mac agents have no NAS access).
+# Windows/Linux build hosts upload their own symbols to the NAS (the NAS is only
+# reachable from these two machines). The MacOS symbols travel through the build
+# caches and are forwarded by the Windows machine.
+
 - template: templates/upload-symbols.yml
   parameters:
-    stageName: Upload_Debug_Symbols
-    displayName: 'Upload Debug Symbols'
+    stageName: Upload_Symbols_Windows
+    displayName: 'Upload Windows Debug Symbols'
     dependsOn:
       - Windows_Build_x64
+    platforms:
+      - Windows
+    poolName: WindowsPool
+    buildType: ${{ parameters.buildType }}
+    versionMajor: ${{ parameters.versionMajor }}
+    versionMinor: ${{ parameters.versionMinor }}
+    versionPatch: ${{ parameters.versionPatch }}
+    condition: and(succeeded(), or(eq('${{ parameters.targetOS }}', 'Windows'), eq('${{ parameters.targetOS }}', 'All')))
+
+- template: templates/upload-symbols.yml
+  parameters:
+    stageName: Upload_Symbols_Linux
+    displayName: 'Upload Linux Debug Symbols'
+    dependsOn:
       - Linux_Build_x64
+    platforms:
+      - Linux
+    poolName: LinuxPool
+    buildType: ${{ parameters.buildType }}
+    versionMajor: ${{ parameters.versionMajor }}
+    versionMinor: ${{ parameters.versionMinor }}
+    versionPatch: ${{ parameters.versionPatch }}
+    condition: and(succeeded(), or(eq('${{ parameters.targetOS }}', 'Linux'), eq('${{ parameters.targetOS }}', 'All')))
+
+- template: templates/upload-symbols.yml
+  parameters:
+    stageName: Upload_Symbols_MacOS
+    displayName: 'Upload MacOS Debug Symbols'
+    dependsOn:
       - MacOS_Build_ARM64
       - MacOS_Build_x64
     platforms:
@@ -689,7 +600,7 @@ stages:
     versionMajor: ${{ parameters.versionMajor }}
     versionMinor: ${{ parameters.versionMinor }}
     versionPatch: ${{ parameters.versionPatch }}
-    condition: succeeded()
+    condition: and(succeeded(), or(eq('${{ parameters.targetOS }}', 'MacOS'), eq('${{ parameters.targetOS }}', 'All')))
 
 ###########################################
 #              SLEEP SIGNAL               #
@@ -703,7 +614,8 @@ stages:
     stageName: Sleep_Windows
     displayName: 'Send Sleep Signal (Windows)'
     dependsOn:
-      - Upload_Debug_Symbols
+      - Upload_Symbols_Windows
+      - Upload_Symbols_MacOS
       - Wake_Windows
     poolName: AlarmClock
     action: Sleep
@@ -722,7 +634,7 @@ stages:
     stageName: Sleep_Linux
     displayName: 'Send Sleep Signal (Linux)'
     dependsOn:
-      - Linux_Build_x64
+      - Upload_Symbols_Linux
       - Wake_Linux
     poolName: AlarmClock
     action: Sleep
@@ -743,7 +655,9 @@ stages:
 - stage: Manual_Validation
   displayName: 'Manual Validation'
   dependsOn:
-    - Upload_Debug_Symbols
+    - Upload_Symbols_Windows
+    - Upload_Symbols_Linux
+    - Upload_Symbols_MacOS
   condition: and(succeeded(), eq('${{ parameters.targetOS }}', 'All'), ne('${{ parameters.buildType }}', 'Commit'))
   jobs:
     - job: ManualValidation
