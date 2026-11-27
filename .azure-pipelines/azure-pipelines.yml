@@ -269,6 +269,13 @@ stages:
           path: '$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/$(cmake_preset)/cache-build'
         condition: and(succeeded(), eq('${{ parameters.targetOS }}', 'All'), or(eq('${{ parameters.buildType }}', 'Release'), eq('${{ parameters.buildType }}', 'Beta')))
 
+      - task: Cache@2
+        displayName: 'Cache debug symbols'
+        inputs:
+          key: 'windows-symbols | "$(Build.BuildId)"'
+          path: '$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/$(cmake_preset)/cache-symbols'
+        condition: succeeded()
+
       - task: PublishPipelineArtifact@1
         displayName: 'Publish Windows artifact (PrivateBeta)'
         inputs:
@@ -479,6 +486,13 @@ stages:
           path: '$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/$(cmake_preset)/cache-build'
         condition: and(succeeded(), eq('${{ parameters.targetOS }}', 'All'), or(eq('${{ parameters.buildType }}', 'Release'), eq('${{ parameters.buildType }}', 'Beta')))
 
+      - task: Cache@2
+        displayName: 'Cache debug symbols'
+        inputs:
+          key: 'ubuntu-symbols | "$(Build.BuildId)"'
+          path: '$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/$(cmake_preset)/cache-symbols'
+        condition: succeeded()
+
       - task: PublishPipelineArtifact@1
         displayName: 'Publish Linux artifact (PrivateBeta)'
         inputs:
@@ -552,8 +566,9 @@ stages:
 ##########################################
 
 # Windows/Linux build hosts upload their own symbols to the NAS (the NAS is only
-# reachable from these two machines). The MacOS symbols travel through the build
-# caches and are forwarded by the Windows machine.
+# reachable from these two machines). All symbols (including Windows/Linux) travel
+# to these stages through the symbol caches the build jobs save, like before the
+# machine split - $(Pipeline.Workspace) is not reliable across stages on the agents.
 
 - template: templates/upload-symbols.yml
   parameters:

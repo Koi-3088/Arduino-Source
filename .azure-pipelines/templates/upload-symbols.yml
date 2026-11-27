@@ -1,9 +1,12 @@
 # templates/upload-symbols.yml
 # Template for uploading debug symbols to the local NAS and notifying Discord.
 # Instantiate per machine (the NAS is only reachable from the two build hosts):
-#   platforms [Windows]    -> runs on WindowsPool, symbols on local disk from the build
-#   platforms [Linux]      -> runs on LinuxPool, uploaded over SMB (curl), no PowerShell
-#   platforms [MacOS_*]    -> runs on WindowsPool, symbols forwarded from the Mac agents' caches
+#   platforms [Windows]    -> runs on WindowsPool, symbols restored from the windows-symbols cache
+#   platforms [Linux]      -> runs on LinuxPool, symbols restored from the ubuntu-symbols cache,
+#                             uploaded over SMB (curl), no PowerShell
+#   platforms [MacOS_*]    -> runs on WindowsPool, symbols restored from the Mac agents' caches
+# Symbols always arrive through the cache server (like before the machine split); reading
+# $(Pipeline.Workspace) left by the build stage is not reliable across stages/agents.
 
 parameters:
   stageName: ''
@@ -16,9 +19,6 @@ parameters:
   versionMinor: 0
   versionPatch: 0
   condition: ''
-  # Local symbol folders on the respective build machines (match the build job's cmake preset).
-  windowsSymbolsPath: '$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/Publish/cache-symbols'
-  linuxSymbolsPath: '$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/RelWithDebInfo/cache-symbols'
 
 stages:
   - stage: ${{ parameters.stageName }}
@@ -52,6 +52,22 @@ stages:
 
         steps:
           - checkout: none
+
+          - task: Cache@2
+            displayName: 'Restore Windows symbols'
+            inputs:
+              key: 'windows-symbols | "$(Build.BuildId)"'
+              path: $(Pipeline.Workspace)/symbols-windows
+              cacheHitVar: WINDOWS_CACHE_RESTORED
+            condition: and(succeeded(), contains('${{ join(',', parameters.platforms) }}', 'Windows'))
+
+          - task: Cache@2
+            displayName: 'Restore Linux symbols'
+            inputs:
+              key: 'ubuntu-symbols | "$(Build.BuildId)"'
+              path: $(Pipeline.Workspace)/symbols-linux
+              cacheHitVar: LINUX_CACHE_RESTORED
+            condition: and(succeeded(), contains('${{ join(',', parameters.platforms) }}', 'Linux'))
 
           - task: Cache@2
             displayName: 'Restore MacOS ARM64 symbols'
@@ -100,7 +116,7 @@ stages:
               $ErrorActionPreference = 'Stop'
               
               $version = "$(VERSION)"
-              $symbolsDir = "${{ parameters.windowsSymbolsPath }}"
+              $symbolsDir = "$(Pipeline.Workspace)\symbols-windows"
               $buildDate = "$(BUILD_DATE)"
               $shortSha = "$(SHORT_SHA)"
               $buildType = "$(BUILD_TYPE)"
@@ -136,14 +152,13 @@ stages:
               
               Write-Host "✓ Windows symbols uploaded to NAS"
             displayName: 'Upload Windows Symbols'
-            condition: and(succeeded(), contains('${{ join(',', parameters.platforms) }}', 'Windows'))
+            condition: and(succeeded(), eq(variables.WINDOWS_CACHE_RESTORED, 'true'))
 
-          # Upload Linux symbols. This stage runs on the Linux build machine itself, so the
-          # symbols are still on local disk; upload them to the NAS over SMB (no PowerShell
-          # and no Z: drive on the Linux agent).
+          # Upload Linux symbols over SMB: the symbols arrive via the ubuntu-symbols cache
+          # above, and the Linux agent has no PowerShell and no Z: drive.
           - script: |
               set -e
-              SYMBOLS_DIR="${{ parameters.linuxSymbolsPath }}"
+              SYMBOLS_DIR="$(Pipeline.Workspace)/symbols-linux"
               cd "$SYMBOLS_DIR"
 
               if [ ! -f SerialPrograms.debug ]; then
@@ -163,7 +178,7 @@ stages:
               echo "##vso[task.setvariable variable=LINUX_UPLOADED]true"
               echo "Linux symbols uploaded to NAS"
             displayName: 'Upload Linux Symbols'
-            condition: and(succeeded(), contains('${{ join(',', parameters.platforms) }}', 'Linux'))
+            condition: and(succeeded(), eq(variables.LINUX_CACHE_RESTORED, 'true'))
             env:
               NAS_USERNAME: $(NAS_USERNAME)
               NAS_PASSWORD: $(NAS_PASSWORD)
