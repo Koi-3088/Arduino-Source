@@ -1,8 +1,10 @@
 # templates/sleep-wake-signal.yml
 # Template for putting one build host to sleep/wake via USB relay controller.
-# Windows and Ubuntu are separate machines, each wired to its own relay on the alarm-clock host:
+# A single always-on mini PC runs this job and pulses each host's power button through
+# its own relay; only the COM port differs per host:
 #   Windows host -> COM3, Ubuntu host -> COM4
-# The ping endpoint runs on the target host and is used to skip redundant signals.
+# The shared /ping/ endpoint (one host_ip/host_port/host_secret in the alarm_clock group)
+# is used to skip redundant signals.
 # AT commands: AT+CH1=1 (close relay), AT+CH1=0 (open relay)
 
 parameters:
@@ -40,27 +42,23 @@ stages:
               $action = "${{ parameters.action }}"
               $target = "${{ parameters.target }}"
 
+              # Both relays live on the mini PC running this job; only the COM port wired
+              # to each host's power button differs. The /ping/ endpoint is shared.
               if ($target -eq "Windows") {
                   $comPort = "COM3"
-                  $hostIp = $env:WINDOWS_HOST_IP
-                  $hostPort = $env:WINDOWS_HOST_PORT
-                  $hostSecret = $env:WINDOWS_HOST_SECRET
               } elseif ($target -eq "Linux") {
                   $comPort = "COM4"
-                  $hostIp = $env:LINUX_HOST_IP
-                  $hostPort = $env:LINUX_HOST_PORT
-                  $hostSecret = $env:LINUX_HOST_SECRET
               } else {
                   Write-Error "Unknown target '$target'. Expected 'Windows' or 'Linux'."
                   exit 1
               }
 
               Write-Host "Target: $target, relay port: $comPort"
-              $pingUrl = "http://${hostIp}:${hostPort}/ping/"
+              $pingUrl = "http://$($env:HOST_IP):$($env:HOST_PORT)/ping/"
               $isAwake = $false
 
               try {
-                  $response = Invoke-WebRequest -Uri $pingUrl -Headers @{ "X-Auth" = $hostSecret } -TimeoutSec 10 -UseBasicParsing -ErrorAction Stop
+                  $response = Invoke-WebRequest -Uri $pingUrl -Headers @{ "X-Auth" = $env:HOST_SECRET } -TimeoutSec 10 -UseBasicParsing -ErrorAction Stop
                   if ($response.Content.Trim() -eq "ack") {
                       Write-Host "Ping response: ack. Host is awake."
                       $isAwake = $true
@@ -96,9 +94,6 @@ stages:
             displayName: 'Send ${{ parameters.action }} Signal via Relay (${{ parameters.target }})'
             condition: succeeded()
             env:
-              WINDOWS_HOST_IP: $(windows_host_ip)
-              WINDOWS_HOST_PORT: $(windows_host_port)
-              WINDOWS_HOST_SECRET: $(windows_host_secret)
-              LINUX_HOST_IP: $(linux_host_ip)
-              LINUX_HOST_PORT: $(linux_host_port)
-              LINUX_HOST_SECRET: $(linux_host_secret)
+              HOST_IP: $(host_ip)
+              HOST_PORT: $(host_port)
+              HOST_SECRET: $(host_secret)
