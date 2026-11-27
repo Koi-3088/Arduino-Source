@@ -1,5 +1,8 @@
 # templates/sleep-wake-signal.yml
-# Template for putting Windows/Linux host to sleep/wake via USB relay controller
+# Template for putting one build host to sleep/wake via USB relay controller.
+# Windows and Ubuntu are separate machines, each wired to its own relay on the alarm-clock host:
+#   Windows host -> COM3, Ubuntu host -> COM4
+# The ping endpoint runs on the target host and is used to skip redundant signals.
 # AT commands: AT+CH1=1 (close relay), AT+CH1=0 (open relay)
 
 parameters:
@@ -8,6 +11,8 @@ parameters:
   dependsOn: []
   condition: ''
   action: '' # 'Wake' or 'Sleep'
+  poolName: 'AlarmClock'
+  target: '' # 'Windows' or 'Linux'
 
 stages:
   - stage: ${{ parameters.stageName }}
@@ -17,7 +22,7 @@ stages:
 
     jobs:
       - job: SendSleepWakeSignal
-        displayName: Send Sleep/Wake Signal via Relay
+        displayName: Send ${{ parameters.action }} Signal (${{ parameters.target }})
         pool:
           name: ${{ parameters.poolName }}
         timeoutInMinutes: 10
@@ -33,11 +38,29 @@ stages:
 
           - powershell: |
               $action = "${{ parameters.action }}"
-              $pingUrl = "http://$($env:HOST_IP):$($env:HOST_PORT)/ping/"
+              $target = "${{ parameters.target }}"
+
+              if ($target -eq "Windows") {
+                  $comPort = "COM3"
+                  $hostIp = $env:WINDOWS_HOST_IP
+                  $hostPort = $env:WINDOWS_HOST_PORT
+                  $hostSecret = $env:WINDOWS_HOST_SECRET
+              } elseif ($target -eq "Linux") {
+                  $comPort = "COM4"
+                  $hostIp = $env:LINUX_HOST_IP
+                  $hostPort = $env:LINUX_HOST_PORT
+                  $hostSecret = $env:LINUX_HOST_SECRET
+              } else {
+                  Write-Error "Unknown target '$target'. Expected 'Windows' or 'Linux'."
+                  exit 1
+              }
+
+              Write-Host "Target: $target, relay port: $comPort"
+              $pingUrl = "http://${hostIp}:${hostPort}/ping/"
               $isAwake = $false
 
               try {
-                  $response = Invoke-WebRequest -Uri $pingUrl -Headers @{ "X-Auth" = $env:HOST_SECRET } -TimeoutSec 10 -UseBasicParsing -ErrorAction Stop
+                  $response = Invoke-WebRequest -Uri $pingUrl -Headers @{ "X-Auth" = $hostSecret } -TimeoutSec 10 -UseBasicParsing -ErrorAction Stop
                   if ($response.Content.Trim() -eq "ack") {
                       Write-Host "Ping response: ack. Host is awake."
                       $isAwake = $true
@@ -57,7 +80,7 @@ stages:
                   $f = "$env:TEMP\relay.py"
                   Set-Content  $f "import serial"
                   Add-Content  $f "import time"
-                  Add-Content  $f "with serial.Serial('COM3', 9600, timeout=1) as ser:"
+                  Add-Content  $f "with serial.Serial('$comPort', 9600, timeout=1) as ser:"
                   Add-Content  $f "    print('Closing the relay...')"
                   Add-Content  $f "    ser.write(b'AT+CH1=1\r\n')"
                   Add-Content  $f "    time.sleep(1)"
@@ -70,9 +93,12 @@ stages:
                       exit $LASTEXITCODE
                   }
               }
-            displayName: 'Send ${{ parameters.action }} Signal via Relay'
+            displayName: 'Send ${{ parameters.action }} Signal via Relay (${{ parameters.target }})'
             condition: succeeded()
             env:
-              HOST_IP: $(host_ip)
-              HOST_PORT: $(host_port)
-              HOST_SECRET: $(host_secret)
+              WINDOWS_HOST_IP: $(windows_host_ip)
+              WINDOWS_HOST_PORT: $(windows_host_port)
+              WINDOWS_HOST_SECRET: $(windows_host_secret)
+              LINUX_HOST_IP: $(linux_host_ip)
+              LINUX_HOST_PORT: $(linux_host_port)
+              LINUX_HOST_SECRET: $(linux_host_secret)
