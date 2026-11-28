@@ -366,7 +366,6 @@ stages:
       - script: |
           set -e
           export LINUXDEPLOY_DISABLE_APPSTREAM=1
-          export DISABLE_APPSTREAM=1  # appimagetool: skip appstreamcli validation too, like linuxdeploy above
           export PATH=$(linux_path)
           BUILD_DIR="$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/$(cmake_preset)"
           SRC_DIR="$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public"
@@ -450,7 +449,9 @@ stages:
           sed -i '2i if [ -n "$WAYLAND_DISPLAY" ] && [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=wayland; elif [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=xcb; fi' "$APP_DIR/AppRun"
 
           echo "=== Packaging AppImage ==="
-          ./appimagetool-x86_64.AppImage AppDir
+          # --no-appstream: the C-rewrite appimagetool has no DISABLE_APPSTREAM env var,
+          # validation must be skipped by flag; its validator fails even on warnings.
+          ./appimagetool-x86_64.AppImage --no-appstream AppDir
           rm linuxdeploy-*.AppImage
           rm appimagetool-x86_64.AppImage
 
