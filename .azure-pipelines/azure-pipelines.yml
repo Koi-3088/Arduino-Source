@@ -366,6 +366,7 @@ stages:
       - script: |
           set -e
           export LINUXDEPLOY_DISABLE_APPSTREAM=1
+          export DISABLE_APPSTREAM=1  # appimagetool: skip appstreamcli validation too, like linuxdeploy above
           export PATH=$(linux_path)
           BUILD_DIR="$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public/build/$(cmake_preset)"
           SRC_DIR="$(Pipeline.Workspace)/Arduino-Source-Internal/Repository/Public"
