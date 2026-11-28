@@ -90,6 +90,43 @@ stages:
                       Write-Error "Relay script failed with exit code $LASTEXITCODE"
                       exit $LASTEXITCODE
                   }
+
+                  if ($action -eq "Sleep") {
+                      # A single pulse is unreliable (missed power-button edges). Confirm the
+                      # host stops answering pings and re-pulse while it is still up.
+                      $confirmedAsleep = $false
+                      for ($attempt = 1; $attempt -le 3; $attempt++) {
+                          for ($probe = 1; $probe -le 9; $probe++) {
+                              Start-Sleep -Seconds 10
+                              try {
+                                  $recheck = Invoke-WebRequest -Uri $pingUrl -Headers @{ "X-Auth" = $env:HOST_SECRET } -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop
+                                  if ($recheck.Content.Trim() -ne "ack") {
+                                      $confirmedAsleep = $true
+                                      break
+                                  }
+                              } catch {
+                                  $confirmedAsleep = $true
+                                  break
+                              }
+                          }
+                          if ($confirmedAsleep) {
+                              Write-Host "Host confirmed down."
+                              break
+                          }
+                          if ($attempt -lt 3) {
+                              Write-Host "Host still awake after pulse $attempt. Pulsing again..."
+                              python $f
+                              if ($LASTEXITCODE -ne 0) {
+                                  Write-Error "Relay script failed with exit code $LASTEXITCODE"
+                                  exit $LASTEXITCODE
+                              }
+                          }
+                      }
+                      if (-not $confirmedAsleep) {
+                          Write-Error "$target still awake after 3 relay pulses."
+                          exit 1
+                      }
+                  }
               }
             displayName: 'Send ${{ parameters.action }} Signal via Relay (${{ parameters.target }})'
             condition: succeeded()

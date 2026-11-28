@@ -3,7 +3,7 @@
 # Instantiate per machine (the NAS is only reachable from the two build hosts):
 #   platforms [Windows]    -> runs on WindowsPool, symbols restored from the windows-symbols cache
 #   platforms [Linux]      -> runs on LinuxPool, symbols restored from the ubuntu-symbols cache,
-#                             uploaded over SMB (curl), no PowerShell
+#                             uploaded over SMB (smbclient; Ubuntu curl lacks SMB support), no PowerShell
 #   platforms [MacOS_*]    -> runs on WindowsPool, symbols restored from the Mac agents' caches
 # Symbols always arrive through the cache server (like before the machine split); reading
 # $(Pipeline.Workspace) left by the build stage is not reliable across stages/agents.
@@ -171,9 +171,17 @@ stages:
               tar -czf "$ARCHIVE" SerialPrograms.debug
 
               echo "=== Uploading $ARCHIVE to the NAS over SMB ==="
-              curl -fS --ftp-create-dirs -T "$ARCHIVE" \
-                  -u "${NAS_USERNAME}:${NAS_PASSWORD}" \
-                  "smb://${NAS_NAME}/SerialPrograms%20Symbols/Linux/${BUILD_TYPE}/${ARCHIVE}"
+              if ! command -v smbclient >/dev/null 2>&1; then
+                  echo "##[error]smbclient is not installed (Ubuntu curl has no SMB support). Install once on the agent: sudo apt-get install -y smbclient"
+                  exit 1
+              fi
+              CREDS_FILE="${RUNNER_TEMP:-/tmp}/nas-smb-creds.$$"
+              printf 'username=%s\npassword=%s\n' "$NAS_USERNAME" "$NAS_PASSWORD" > "$CREDS_FILE"
+              chmod 600 "$CREDS_FILE"
+              NAS_SHARE="//${NAS_NAME}/SerialPrograms Symbols"
+              smbclient "$NAS_SHARE" -A "$CREDS_FILE" -c "cd Linux; mkdir ${BUILD_TYPE}" 2>/dev/null || true
+              smbclient "$NAS_SHARE" -A "$CREDS_FILE" -c "cd Linux/${BUILD_TYPE}; put ${ARCHIVE}"
+              rm -f "$CREDS_FILE"
 
               echo "##vso[task.setvariable variable=LINUX_UPLOADED]true"
               echo "Linux symbols uploaded to NAS"
@@ -302,20 +310,7 @@ stages:
 
               $timestamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
               if ([string]::IsNullOrEmpty($platforms)) {
-                Write-Host "No symbols were uploaded"
-                $errorPayload = @{
-                  embeds = @(
-                    @{
-                      title = "No Debug Symbols Uploaded"
-                      description = "No debug symbols were available to upload for this build."
-                      color = 15158332
-                      footer = @{ text = "Azure DevOps Pipeline" }
-                      timestamp = $timestamp
-                    }
-                  )
-                } | ConvertTo-Json -Depth 10
-                
-                Invoke-RestMethod -Uri $webhook -Method Post -Body $errorPayload -ContentType "application/json"
+                Write-Host "No symbols were uploaded. Skipping Discord notification."
                 exit 1
               }
 
@@ -344,30 +339,18 @@ stages:
 
           # Bash variant for the Linux stage (the Linux agent has no PowerShell).
           - script: |
-              TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-              PAYLOAD_FILE="${RUNNER_TEMP:-/tmp}/symbols-notification.json"
-
-              if [ "$(LINUX_UPLOADED)" = "true" ]; then
-                  TITLE="Debug Symbols Uploaded Successfully"
-                  DESCRIPTION="**Version:** $(VERSION)\n**Build ID:** $(Build.BuildId)\n**Build Type:** $(BUILD_TYPE)\n**Short commit SHA:** $(SHORT_SHA)\n**Date:** $(BUILD_DATE)\n\n**Platforms:**\n✅ Linux (x64, GCC)\n\n**[Open NAS Symbols](${NAS_DOMAIN_URL})**"
-                  COLOR=3066993
-                  NOTIFY_FAIL=false
-              else
-                  TITLE="No Debug Symbols Uploaded"
-                  DESCRIPTION="No debug symbols were available to upload for this build."
-                  COLOR=15158332
-                  NOTIFY_FAIL=true
+              if [ "$(LINUX_UPLOADED)" != "true" ]; then
+                  echo "No Linux symbols uploaded. Skipping Discord notification."
+                  exit 1
               fi
 
+              TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+              PAYLOAD_FILE="${RUNNER_TEMP:-/tmp}/symbols-notification.json"
               cat > "$PAYLOAD_FILE" <<JSON
-              {"embeds":[{"title":"${TITLE}","url":"${NAS_DOMAIN_URL}","description":"${DESCRIPTION}","color":${COLOR},"footer":{"text":"Azure DevOps Pipeline"},"timestamp":"${TIMESTAMP}"}]}
+              {"embeds":[{"title":"Debug Symbols Uploaded Successfully","url":"${NAS_DOMAIN_URL}","description":"**Version:** $(VERSION)\n**Build ID:** $(Build.BuildId)\n**Build Type:** $(BUILD_TYPE)\n**Short commit SHA:** $(SHORT_SHA)\n**Date:** $(BUILD_DATE)\n\n**Platforms:**\n✅ Linux (x64, GCC)\n\n**[Open NAS Symbols](${NAS_DOMAIN_URL})**","color":3066993,"footer":{"text":"Azure DevOps Pipeline"},"timestamp":"${TIMESTAMP}"}]}
               JSON
               curl -sS -o /dev/null -X POST -H "Content-Type: application/json; charset=utf-8" --data-binary @"$PAYLOAD_FILE" "$DISCORD_SYMBOLS_WEBHOOK" || true
               echo "Discord notification sent"
-
-              if [ "$NOTIFY_FAIL" = true ]; then
-                  exit 1
-              fi
             displayName: 'Send Discord Notification (Linux)'
             condition: and(always(), eq('${{ join(',', parameters.platforms) }}', 'Linux'))
             env:
