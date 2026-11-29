@@ -2,7 +2,7 @@
 # Template for putting one build host to sleep/wake via USB relay controller.
 # A single always-on mini PC runs this job and pulses each host's power button through
 # its own relay; only the COM port differs per host:
-#   Windows host -> COM3, Ubuntu host -> COM4
+#   Windows host -> COM3, Linux host -> COM4
 # The shared /ping/ endpoint (one host_ip/host_port/host_secret in the alarm_clock group)
 # is used to skip redundant signals.
 # AT commands: AT+CH1=1 (close relay), AT+CH1=0 (open relay)
@@ -42,19 +42,18 @@ stages:
               $action = "${{ parameters.action }}"
               $target = "${{ parameters.target }}"
 
-              # Both relays live on the mini PC running this job; only the COM port wired
-              # to each host's power button differs. The /ping/ endpoint is shared.
               if ($target -eq "Windows") {
                   $comPort = "COM3"
+                  $pingUrl = "http://$($env:HOST_IP_WINDOWS):$($env:HOST_PORT)/ping/"
               } elseif ($target -eq "Linux") {
                   $comPort = "COM4"
+                  $pingUrl = "http://$($env:HOST_IP_LINUX):$($env:HOST_PORT)/ping/"
               } else {
                   Write-Error "Unknown target '$target'. Expected 'Windows' or 'Linux'."
                   exit 1
               }
 
               Write-Host "Target: $target, relay port: $comPort"
-              $pingUrl = "http://$($env:HOST_IP):$($env:HOST_PORT)/ping/"
               $isAwake = $false
 
               try {
@@ -92,8 +91,6 @@ stages:
                   }
 
                   if ($action -eq "Sleep") {
-                      # A single pulse is unreliable (missed power-button edges). Confirm the
-                      # host stops answering pings and re-pulse while it is still up.
                       $confirmedAsleep = $false
                       for ($attempt = 1; $attempt -le 3; $attempt++) {
                           for ($probe = 1; $probe -le 9; $probe++) {
@@ -131,6 +128,7 @@ stages:
             displayName: 'Send ${{ parameters.action }} Signal via Relay (${{ parameters.target }})'
             condition: succeeded()
             env:
-              HOST_IP: $(host_ip)
+              HOST_IP_WINDOWS: $(host_ip_windows)
+              HOST_IP_LINUX: $(host_ip_linux)
               HOST_PORT: $(host_port)
               HOST_SECRET: $(host_secret)
