@@ -449,9 +449,7 @@ stages:
           sed -i '2i if [ -n "$WAYLAND_DISPLAY" ] && [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=wayland; elif [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=xcb; fi' "$APP_DIR/AppRun"
 
           echo "=== Packaging AppImage ==="
-          # --no-appstream: the C-rewrite appimagetool has no DISABLE_APPSTREAM env var,
-          # validation must be skipped by flag; its validator fails even on warnings.
-          ./appimagetool-x86_64.AppImage --no-appstream AppDir
+          ./appimagetool-x86_64.AppImage AppDir
           rm linuxdeploy-*.AppImage
           rm appimagetool-x86_64.AppImage
 
