@@ -1,12 +1,5 @@
 # templates/upload-symbols.yml
 # Template for uploading debug symbols to the local NAS and notifying Discord.
-# Instantiate per machine (the NAS is only reachable from the two build hosts):
-#   platforms [Windows]    -> runs on WindowsPool, symbols restored from the windows-symbols cache
-#   platforms [Linux]      -> runs on LinuxPool, symbols restored from the ubuntu-symbols cache,
-#                             uploaded over SMB (smbclient; Ubuntu curl lacks SMB support), no PowerShell
-#   platforms [MacOS_*]    -> runs on WindowsPool, symbols restored from the Mac agents' caches
-# Symbols always arrive through the cache server (like before the machine split); reading
-# $(Pipeline.Workspace) left by the build stage is not reliable across stages/agents.
 
 parameters:
   stageName: ''
@@ -105,7 +98,7 @@ stages:
               
               Write-Host "✓ NAS mounted successfully at Z:"
             displayName: 'Mount NAS Share'
-            condition: and(succeeded(), ne('${{ join(',', parameters.platforms) }}', 'Linux'))
+            condition: succeeded()
             env:
               NAS_USERNAME: $(NAS_USERNAME)
               NAS_PASSWORD: $(NAS_PASSWORD)
@@ -154,43 +147,53 @@ stages:
             displayName: 'Upload Windows Symbols'
             condition: and(succeeded(), eq(variables.WINDOWS_CACHE_RESTORED, 'true'))
 
-          # Upload Linux symbols over SMB: the symbols arrive via the ubuntu-symbols cache
-          # above, and the Linux agent has no PowerShell and no Z: drive.
-          - script: |
-              set -e
-              SYMBOLS_DIR="$(Pipeline.Workspace)/symbols-linux"
-              cd "$SYMBOLS_DIR"
-
-              if [ ! -f SerialPrograms.debug ]; then
-                  echo "No Linux symbols found to upload"
-                  exit 1
-              fi
-
-              echo "=== Packaging Linux symbols ==="
-              ARCHIVE="SerialPrograms-Linux-$(VERSION)-$(BUILD_DATE)-$(SHORT_SHA).tar.gz"
-              tar -czf "$ARCHIVE" SerialPrograms.debug
-
-              echo "=== Uploading $ARCHIVE to the NAS over SMB ==="
-              if ! command -v smbclient >/dev/null 2>&1; then
-                  echo "##[error]smbclient is not installed (Ubuntu curl has no SMB support). Install once on the agent: sudo apt-get install -y smbclient"
-                  exit 1
-              fi
-              CREDS_FILE="${RUNNER_TEMP:-/tmp}/nas-smb-creds.$$"
-              printf 'username=%s\npassword=%s\n' "$NAS_USERNAME" "$NAS_PASSWORD" > "$CREDS_FILE"
-              chmod 600 "$CREDS_FILE"
-              NAS_SHARE="//${NAS_NAME}/SerialPrograms Symbols"
-              smbclient "$NAS_SHARE" -A "$CREDS_FILE" -c "cd Linux; mkdir ${BUILD_TYPE}" 2>/dev/null || true
-              smbclient "$NAS_SHARE" -A "$CREDS_FILE" -c "cd Linux/${BUILD_TYPE}; put ${ARCHIVE}"
-              rm -f "$CREDS_FILE"
-
-              echo "##vso[task.setvariable variable=LINUX_UPLOADED]true"
-              echo "Linux symbols uploaded to NAS"
+          # Upload Linux symbols
+          - powershell: |
+              $ErrorActionPreference = 'Stop'
+              
+              $version = "$(VERSION)"
+              $symbolsDir = "$(Pipeline.Workspace)\symbols-linux"
+              $buildDate = "$(BUILD_DATE)"
+              $shortSha = "$(SHORT_SHA)"
+              $buildType = "$(BUILD_TYPE)"
+              
+              if (-not (Test-Path $symbolsDir)) {
+                Write-Host "Linux symbols not found"
+                exit 1
+              }
+              
+              Write-Host "=== Packaging Linux symbols ==="
+              $archiveName = "SerialPrograms-Linux-$version-$buildDate-$shortSha.tar.gz"
+              $archivePath = Join-Path $symbolsDir $archiveName
+              
+              Push-Location $symbolsDir
+              $debugFiles = Get-ChildItem -Filter "*.debug" -ErrorAction SilentlyContinue
+              $execFile = Get-Item "SerialPrograms" -ErrorAction SilentlyContinue
+              
+              if ($debugFiles.Count -eq 0 -and -not $execFile) {
+                Write-Host "No Linux symbols found to upload"
+                Pop-Location
+                exit 1
+              }
+              
+              Write-Host "Creating tar.gz archive..."
+              $filesToArchive = @()
+              if ($debugFiles) { $filesToArchive += "*.debug" }
+              if ($execFile) { $filesToArchive += "SerialPrograms" }
+              
+              tar -czf $archiveName $filesToArchive
+              Pop-Location
+              
+              if (-not (Test-Path $archivePath)) {
+                Write-Host "Failed to create archive"
+                exit 1
+              }
+              
+              Copy-Item $archivePath "Z:\Linux\$buildType" -Force
+              Write-Host "##vso[task.setvariable variable=LINUX_UPLOADED]true"
+              Write-Host "✓ Linux symbols uploaded to NAS"
             displayName: 'Upload Linux Symbols'
             condition: and(succeeded(), eq(variables.LINUX_CACHE_RESTORED, 'true'))
-            env:
-              NAS_USERNAME: $(NAS_USERNAME)
-              NAS_PASSWORD: $(NAS_PASSWORD)
-              NAS_NAME: $(NAS_NAME)
 
           # Upload MacOS ARM64 symbols
           - powershell: |
@@ -269,7 +272,7 @@ stages:
                 exit 1
               }
 
-              Write-Host "Creating tar.gz archiv..."
+              Write-Host "Creating tar.gz archive..."
               $filesToArchive = @()
               if ($dsymFiles) { $filesToArchive += "*.dSYM" }
               if ($execFile) { $filesToArchive += "SerialPrograms" }
@@ -332,27 +335,7 @@ stages:
               Invoke-RestMethod -Uri $webhook -Method Post -Body $utf8Bytes -ContentType "application/json; charset=utf-8"
               Write-Host "✓ Discord notification sent"
             displayName: 'Send Discord Notification (Windows/MacOS)'
-            condition: and(always(), ne('${{ join(',', parameters.platforms) }}', 'Linux'))
-            env:
-              DISCORD_SYMBOLS_WEBHOOK: $(DISCORD_SYMBOLS_WEBHOOK)
-              NAS_DOMAIN_URL: $(NAS_DOMAIN_URL)
-
-          # Bash variant for the Linux stage (the Linux agent has no PowerShell).
-          - script: |
-              if [ "$(LINUX_UPLOADED)" != "true" ]; then
-                  echo "No Linux symbols uploaded. Skipping Discord notification."
-                  exit 1
-              fi
-
-              TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-              PAYLOAD_FILE="${RUNNER_TEMP:-/tmp}/symbols-notification.json"
-              cat > "$PAYLOAD_FILE" <<JSON
-              {"embeds":[{"title":"Debug Symbols Uploaded Successfully","url":"${NAS_DOMAIN_URL}","description":"**Version:** $(VERSION)\n**Build ID:** $(Build.BuildId)\n**Build Type:** $(BUILD_TYPE)\n**Short commit SHA:** $(SHORT_SHA)\n**Date:** $(BUILD_DATE)\n\n**Platforms:**\n✅ Linux (x64, GCC)\n\n**[Open NAS Symbols](${NAS_DOMAIN_URL})**","color":3066993,"footer":{"text":"Azure DevOps Pipeline"},"timestamp":"${TIMESTAMP}"}]}
-              JSON
-              curl -sS -o /dev/null -X POST -H "Content-Type: application/json; charset=utf-8" --data-binary @"$PAYLOAD_FILE" "$DISCORD_SYMBOLS_WEBHOOK" || true
-              echo "Discord notification sent"
-            displayName: 'Send Discord Notification (Linux)'
-            condition: and(always(), eq('${{ join(',', parameters.platforms) }}', 'Linux'))
+            condition: always()
             env:
               DISCORD_SYMBOLS_WEBHOOK: $(DISCORD_SYMBOLS_WEBHOOK)
               NAS_DOMAIN_URL: $(NAS_DOMAIN_URL)
@@ -361,4 +344,4 @@ stages:
               net use Z: /delete /yes 2>$null
               Write-Host "NAS drive unmounted"
             displayName: 'Unmount NAS Share'
-            condition: and(always(), ne('${{ join(',', parameters.platforms) }}', 'Linux'))
+            condition: always()

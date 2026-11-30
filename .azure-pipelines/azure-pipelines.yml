@@ -569,49 +569,18 @@ stages:
 #          UPLOAD DEBUG SYMBOLS          #
 ##########################################
 
-# Windows/Linux build hosts upload their own symbols to the NAS (the NAS is only
-# reachable from these two machines). All symbols (including Windows/Linux) travel
-# to these stages through the symbol caches the build jobs save, like before the
-# machine split - $(Pipeline.Workspace) is not reliable across stages on the agents.
-
 - template: templates/upload-symbols.yml
   parameters:
-    stageName: Upload_Symbols_Windows
-    displayName: 'Upload Windows Debug Symbols'
+    stageName: Upload_Debug_Symbols
+    displayName: 'Upload Debug Symbols'
     dependsOn:
       - Windows_Build_x64
-    platforms:
-      - Windows
-    poolName: WindowsPool
-    buildType: ${{ parameters.buildType }}
-    versionMajor: ${{ parameters.versionMajor }}
-    versionMinor: ${{ parameters.versionMinor }}
-    versionPatch: ${{ parameters.versionPatch }}
-    condition: and(succeeded(), or(eq('${{ parameters.targetOS }}', 'Windows'), eq('${{ parameters.targetOS }}', 'All')))
-
-- template: templates/upload-symbols.yml
-  parameters:
-    stageName: Upload_Symbols_Linux
-    displayName: 'Upload Linux Debug Symbols'
-    dependsOn:
       - Linux_Build_x64
-    platforms:
-      - Linux
-    poolName: LinuxPool
-    buildType: ${{ parameters.buildType }}
-    versionMajor: ${{ parameters.versionMajor }}
-    versionMinor: ${{ parameters.versionMinor }}
-    versionPatch: ${{ parameters.versionPatch }}
-    condition: and(succeeded(), or(eq('${{ parameters.targetOS }}', 'Linux'), eq('${{ parameters.targetOS }}', 'All')))
-
-- template: templates/upload-symbols.yml
-  parameters:
-    stageName: Upload_Symbols_MacOS
-    displayName: 'Upload MacOS Debug Symbols'
-    dependsOn:
       - MacOS_Build_ARM64
       - MacOS_Build_x64
     platforms:
+      - Windows
+      - Linux
       - MacOS_ARM64
       - MacOS_x64
     poolName: WindowsPool
@@ -619,22 +588,18 @@ stages:
     versionMajor: ${{ parameters.versionMajor }}
     versionMinor: ${{ parameters.versionMinor }}
     versionPatch: ${{ parameters.versionPatch }}
-    condition: and(succeeded(), or(eq('${{ parameters.targetOS }}', 'MacOS'), eq('${{ parameters.targetOS }}', 'All')))
+    condition: succeeded()
 
 ###########################################
 #              SLEEP SIGNAL               #
 ###########################################
-# Each build host goes back to sleep once the last job that needs it is done.
-# Windows is still needed by the MacOS symbol upload stage; Linux can sleep right
-# after its own build.
 
 - template: templates/sleep-wake-signal.yml
   parameters:
     stageName: Sleep_Windows
     displayName: 'Send Sleep Signal (Windows)'
     dependsOn:
-      - Upload_Symbols_Windows
-      - Upload_Symbols_MacOS
+      - Upload_Debug_Symbols
       - Wake_Windows
     poolName: AlarmClock
     action: Sleep
@@ -653,7 +618,7 @@ stages:
     stageName: Sleep_Linux
     displayName: 'Send Sleep Signal (Linux)'
     dependsOn:
-      - Upload_Symbols_Linux
+      - Upload_Debug_Symbols
       - Wake_Linux
     poolName: AlarmClock
     action: Sleep
@@ -674,9 +639,7 @@ stages:
 - stage: Manual_Validation
   displayName: 'Manual Validation'
   dependsOn:
-    - Upload_Symbols_Windows
-    - Upload_Symbols_Linux
-    - Upload_Symbols_MacOS
+    - Upload_Debug_Symbols
   condition: and(succeeded(), eq('${{ parameters.targetOS }}', 'All'), ne('${{ parameters.buildType }}', 'Commit'))
   jobs:
     - job: ManualValidation
