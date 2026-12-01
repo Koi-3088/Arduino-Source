@@ -18,11 +18,6 @@
     </ul>
   </description>
 
-  <!-- Icon -->
-  <icon type="stock" height="256" width="256">
-    /usr/share/icons/hicolor/256x256/apps/SerialPrograms.png
-  </icon>
-
   <!-- Launch information -->
   <launchable type="desktop-id">com.gameautomation.SerialPrograms.desktop</launchable>
 
