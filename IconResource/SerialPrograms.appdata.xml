@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>com.gameautomation.SerialPrograms</id>
+  <id>SerialPrograms</id>
 
   <!-- Metadata -->
   <metadata_license>CC0-1.0</metadata_license>
@@ -18,8 +18,11 @@
     </ul>
   </description>
 
+  <!-- Icon -->
+  <icon type="stock" height="256" width="256">SerialPrograms</icon>
+
   <!-- Launch information -->
-  <launchable type="desktop-id">com.gameautomation.SerialPrograms.desktop</launchable>
+  <launchable type="desktop-id">SerialPrograms.desktop</launchable>
 
   <!-- Developer -->
   <developer id="github.com.pokemonautomation">

@@ -386,9 +386,9 @@ stages:
           cp -a "/opt/Qt/$(qt_version)/gcc_64/plugins/iconengines/" "$APP_DIR/usr/plugins/iconengines/"
 
           mkdir -p "$APP_DIR/usr/share/metainfo"
-          cp "$SRC_DIR/IconResource/com.gameautomation.SerialPrograms.desktop" "$APP_DIR/usr/share/applications/"
+          cp "$SRC_DIR/IconResource/SerialPrograms.desktop" "$APP_DIR/usr/share/applications/"
           cp "$SRC_DIR/IconResource/SerialPrograms.png" "$APP_DIR/usr/share/icons/hicolor/256x256/apps/"
-          cp "$SRC_DIR/IconResource/com.gameautomation.SerialPrograms.appdata.xml" "$APP_DIR/usr/share/metainfo/"
+          cp "$SRC_DIR/IconResource/SerialPrograms.appdata.xml" "$APP_DIR/usr/share/metainfo/"
           cp "$BUILD_DIR/SerialPrograms" "$APP_DIR/usr/bin"
           cp "$SRC_DIR/3rdPartyBinaries/dpp-cacert.pem" "$APP_DIR/usr/bin/"
 
@@ -432,7 +432,7 @@ stages:
           export EXTRA_QT_PLUGINS="multimedia;waylandcompositor"
           ./linuxdeploy-x86_64.AppImage \
               --appdir "$APP_DIR" \
-              -d "$APP_DIR/usr/share/applications/com.gameautomation.SerialPrograms.desktop" \
+              -d "$APP_DIR/usr/share/applications/SerialPrograms.desktop" \
               -i "$APP_DIR/usr/share/icons/hicolor/256x256/apps/SerialPrograms.png" \
               -e "$APP_DIR/usr/bin/SerialPrograms" \
               -l "$DISCORD_SO" \
@@ -447,6 +447,31 @@ stages:
           sed -i '2i export PA_APPIMAGE_DIR=$(cd "$(dirname "$APPIMAGE")" && pwd)' "$APP_DIR/AppRun"
           sed -i '2i export QT_MEDIA_BACKEND=gstreamer' "$APP_DIR/AppRun"
           sed -i '2i if [ -n "$WAYLAND_DISPLAY" ] && [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=wayland; elif [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=xcb; fi' "$APP_DIR/AppRun"
+
+          cat > "$APP_DIR/usr/share/integrate.sh" <<'EOF'
+          #!/bin/sh
+          [ "${PA_NO_INTEGRATE:-0}" = "1" ] && exit 0
+          IC="$HOME/.local/share/icons/hicolor/256x256/apps/SerialPrograms.png"
+          DE="$HOME/.local/share/applications/SerialPrograms.desktop"
+          mkdir -p "$(dirname "$IC")" "$(dirname "$DE")" 2>/dev/null || exit 0
+          cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/SerialPrograms.png" "$IC" 2>/dev/null
+          {
+              echo "[Desktop Entry]"
+              echo "Name=SerialPrograms"
+              echo "Exec=\"$APPIMAGE\" %U"
+              echo "Icon=SerialPrograms"
+              echo "Type=Application"
+              echo "Terminal=false"
+              echo "Categories=Utility;"
+              echo "StartupWMClass=SerialPrograms"
+          } > "$DE" 2>/dev/null || exit 0
+          command -v gio >/dev/null 2>&1 && gio set "$APPIMAGE" metadata::custom-icon "file://$IC" 2>/dev/null
+          command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null
+          command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null
+          exit 0
+          EOF
+
+          sed -i '2i sh "$APPDIR/usr/share/integrate.sh" >/dev/null 2>&1 || true' "$APP_DIR/AppRun"
 
           echo "=== Packaging AppImage ==="
           ./appimagetool-x86_64.AppImage AppDir
