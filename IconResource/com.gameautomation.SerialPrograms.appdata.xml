@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>SerialPrograms</id>
+  <id>com.gameautomation.SerialPrograms</id>
 
   <!-- Metadata -->
   <metadata_license>CC0-1.0</metadata_license>
@@ -19,10 +19,10 @@
   </description>
 
   <!-- Icon -->
-  <icon type="stock" height="256" width="256">SerialPrograms</icon>
+  <icon type="stock" height="256" width="256">com.gameautomation.SerialPrograms</icon>
 
   <!-- Launch information -->
-  <launchable type="desktop-id">SerialPrograms.desktop</launchable>
+  <launchable type="desktop-id">com.gameautomation.SerialPrograms.desktop</launchable>
 
   <!-- Developer -->
   <developer id="github.com.pokemonautomation">
@@ -47,15 +47,6 @@
   <url type="homepage">https://github.com/PokemonAutomation/Arduino-Source</url>
   <url type="bugtracker">https://github.com/PokemonAutomation/Arduino-Source/issues</url>
   <url type="help">https://pokemonautomation.github.io</url>
-
-  <!-- Screenshots (optional - add actual screenshot paths if available) -->
-  <!--
-  <screenshots>
-    <screenshot type="default">
-      <image>https://example.com/screenshot1.png</image>
-    </screenshot>
-  </screenshots>
-  -->
 
   <!-- Release information (update with each release) -->
   <releases>
