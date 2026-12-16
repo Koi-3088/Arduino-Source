@@ -1,5 +1,9 @@
 # templates/sleep-wake-signal.yml
-# Template for putting Windows/Linux host to sleep/wake via USB relay controller
+# Template for putting one build host to sleep/wake via USB relay controller.
+# A single always-on mini PC runs this job and pulses each host's power button through its own relay.
+# Only the COM port differs per host: Windows host -> COM3, Linux host -> COM4
+# The shared /ping/ endpoint (one host_ip/host_port/host_secret in the alarm_clock group)
+# is used to skip redundant signals.
 # AT commands: AT+CH1=1 (close relay), AT+CH1=0 (open relay)
 
 parameters:
@@ -8,6 +12,8 @@ parameters:
   dependsOn: []
   condition: ''
   action: '' # 'Wake' or 'Sleep'
+  poolName: 'AlarmClock'
+  target: '' # 'Windows' or 'Linux'
 
 stages:
   - stage: ${{ parameters.stageName }}
@@ -17,7 +23,7 @@ stages:
 
     jobs:
       - job: SendSleepWakeSignal
-        displayName: Send Sleep/Wake Signal via Relay
+        displayName: Send ${{ parameters.action }} Signal (${{ parameters.target }})
         pool:
           name: ${{ parameters.poolName }}
         timeoutInMinutes: 10
@@ -33,7 +39,20 @@ stages:
 
           - powershell: |
               $action = "${{ parameters.action }}"
-              $pingUrl = "http://$($env:HOST_IP):$($env:HOST_PORT)/ping/"
+              $target = "${{ parameters.target }}"
+
+              if ($target -eq "Windows") {
+                  $comPort = "COM3"
+                  $pingUrl = "http://$($env:HOST_IP_WINDOWS):$($env:HOST_PORT)/ping/"
+              } elseif ($target -eq "Linux") {
+                  $comPort = "COM4"
+                  $pingUrl = "http://$($env:HOST_IP_LINUX):$($env:HOST_PORT)/ping/"
+              } else {
+                  Write-Error "Unknown target '$target'. Expected 'Windows' or 'Linux'."
+                  exit 1
+              }
+
+              Write-Host "Target: $target, relay port: $comPort"
               $isAwake = $false
 
               try {
@@ -57,7 +76,7 @@ stages:
                   $f = "$env:TEMP\relay.py"
                   Set-Content  $f "import serial"
                   Add-Content  $f "import time"
-                  Add-Content  $f "with serial.Serial('COM3', 9600, timeout=1) as ser:"
+                  Add-Content  $f "with serial.Serial('$comPort', 9600, timeout=1) as ser:"
                   Add-Content  $f "    print('Closing the relay...')"
                   Add-Content  $f "    ser.write(b'AT+CH1=1\r\n')"
                   Add-Content  $f "    time.sleep(1)"
@@ -69,10 +88,46 @@ stages:
                       Write-Error "Relay script failed with exit code $LASTEXITCODE"
                       exit $LASTEXITCODE
                   }
+
+                  if ($action -eq "Sleep") {
+                      $confirmedAsleep = $false
+                      for ($attempt = 1; $attempt -le 3; $attempt++) {
+                          for ($probe = 1; $probe -le 9; $probe++) {
+                              Start-Sleep -Seconds 10
+                              try {
+                                  $recheck = Invoke-WebRequest -Uri $pingUrl -Headers @{ "X-Auth" = $env:HOST_SECRET } -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop
+                                  if ($recheck.Content.Trim() -ne "ack") {
+                                      $confirmedAsleep = $true
+                                      break
+                                  }
+                              } catch {
+                                  $confirmedAsleep = $true
+                                  break
+                              }
+                          }
+                          if ($confirmedAsleep) {
+                              Write-Host "Host confirmed down."
+                              break
+                          }
+                          if ($attempt -lt 3) {
+                              Write-Host "Host still awake after pulse $attempt. Pulsing again..."
+                              python $f
+                              if ($LASTEXITCODE -ne 0) {
+                                  Write-Error "Relay script failed with exit code $LASTEXITCODE"
+                                  exit $LASTEXITCODE
+                              }
+                          }
+                      }
+                      if (-not $confirmedAsleep) {
+                          Write-Error "$target still awake after 3 relay pulses."
+                          exit 1
+                      }
+                  }
               }
-            displayName: 'Send ${{ parameters.action }} Signal via Relay'
+            displayName: 'Send ${{ parameters.action }} Signal via Relay (${{ parameters.target }})'
             condition: succeeded()
             env:
-              HOST_IP: $(host_ip)
+              HOST_IP_WINDOWS: $(host_ip_windows)
+              HOST_IP_LINUX: $(host_ip_linux)
               HOST_PORT: $(host_port)
               HOST_SECRET: $(host_secret)
