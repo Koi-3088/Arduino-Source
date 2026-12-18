@@ -400,15 +400,15 @@ stages:
           unzip -q "$DISCORD_ZIP" -d "$SRC_DIR/3rdPartyBinaries"
           DISCORD_SO="$DISCORD_DIR/lib/release/libdiscord_partner_sdk.so"
 
-          echo "=== Downloading linuxdeploy, Qt plugin, gstreamer plugin ==="
+          echo "=== Downloading linuxdeploy, Qt plugin, AppImage tool ==="
           cd "$BUILD_DIR"
           wget -nv https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           wget -nv https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
           wget -nv https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          wget -nv https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh
+          #wget -nv https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh
           chmod +x linuxdeploy-*.AppImage
           chmod +x appimagetool-x86_64.AppImage
-          chmod +x linuxdeploy-plugin-gstreamer.sh
+          #chmod +x linuxdeploy-plugin-gstreamer.sh
 
           echo "=== Copying Wayland platform plugins ==="
           mkdir -p "$APP_DIR/usr/plugins/platforms"
@@ -438,7 +438,6 @@ stages:
               -e "$APP_DIR/usr/bin/SerialPrograms" \
               -l "$DISCORD_SO" \
               -p qt \
-              -p gstreamer \
               -v 3
 
           echo "=== Removing unnecessary Qt files ==="
@@ -466,9 +465,9 @@ stages:
               fi
           done
 
-          echo "=== Patching AppRun to force GStreamer backend ==="
+          echo "=== Patching AppRun to force ffmpeg backend ==="
           sed -i '2i export PA_APPIMAGE_DIR=$(cd "$(dirname "$APPIMAGE")" && pwd)' "$APP_DIR/AppRun"
-          sed -i '2i export QT_MEDIA_BACKEND=gstreamer' "$APP_DIR/AppRun"
+          sed -i '2i export QT_MEDIA_BACKEND=ffmpeg' "$APP_DIR/AppRun"
           sed -i '2i if [ -n "$WAYLAND_DISPLAY" ] && [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=wayland; elif [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=xcb; fi' "$APP_DIR/AppRun"
 
           cat > "$APP_DIR/usr/share/integrate.sh" <<'EOF'

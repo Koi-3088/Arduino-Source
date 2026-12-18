@@ -339,7 +339,7 @@ endif()
 
 # Clone Packages repo if not already present
 if (NOT EXISTS "${PACKAGES_DIR}")
-    message(STATUS "Cloning Packages repo ("${PACKAGES_TAG}") at configure time...")
+    message(STATUS "Cloning Packages repo (${PACKAGES_TAG}) at configure time...")
     execute_process(
         COMMAND git clone --branch ${PACKAGES_TAG} https://github.com/PokemonAutomation/Packages "${PACKAGES_DIR}"
         WORKING_DIRECTORY "${REPO_ROOT_DIR}"
