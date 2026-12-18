@@ -654,6 +654,10 @@ stages:
 ###########################################
 #              SLEEP SIGNAL               #
 ###########################################
+# The hosts sleep even after a failed build. Azure's "re-run failed jobs" never re-runs
+# the already-succeeded Wake_* stages, so a retry that lands on a sleeping host is
+# rescued by scripts/azure-queue-wake-watcher.ps1, which runs on the AlarmClock mini PC
+# and pulses the same relay when a job sits queued against an offline agent.
 
 - template: templates/sleep-wake-signal.yml
   parameters:
