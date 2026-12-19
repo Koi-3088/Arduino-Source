@@ -12,7 +12,7 @@ parameters:
   versionMinor: 0
   versionPatch: 0
   condition: ''
-  wakeTarget: '' # If set (e.g. 'Windows'), a relay wake job for that host runs on the AlarmClock pool before the upload.
+  wakeTarget: '' # OS to wake for debug symbol upload. Currently, Windows is the one responsible. Empty string means no wake signal will be sent.
 
 stages:
   - stage: ${{ parameters.stageName }}
