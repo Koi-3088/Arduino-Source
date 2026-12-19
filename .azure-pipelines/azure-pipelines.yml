@@ -81,8 +81,6 @@ stages:
 ###########################################
 #         WINDOWS BUILD JOB               #
 ###########################################
-# The wake job runs on the always-on AlarmClock host before the build job, so re-running
-# this stage after a failure wakes the sleeping build machine again.
 
 - stage: Windows_Build_x64
   displayName: Windows Build x64
@@ -267,8 +265,6 @@ stages:
 ###########################################
 #         LINUX BUILD JOB                 #
 ###########################################
-# The wake job runs on the always-on AlarmClock host before the build job, so re-running
-# this stage after a failure wakes the sleeping build machine again.
 
 - stage: Linux_Build_x64
   displayName: Linux Build x64
@@ -654,9 +650,6 @@ stages:
 ###########################################
 #              SLEEP SIGNAL               #
 ###########################################
-
-# Sleep the Windows host if this run built on it, or if Wake_Symbols woke it for symbol upload
-# (Linux/MacOS-only runs). The job's ping check skips the pulse if the host is already asleep.
 
 - stage: Sleep_Windows
   displayName: 'Send Sleep Signal (Windows)'
