@@ -387,6 +387,9 @@ stages:
               fi
               cp "$APPIMAGE_TOOL_DIR/$tool" .
           done
+          echo "=== AppImage tool provenance (pinned copies from $APPIMAGE_TOOL_DIR) ==="
+          ls -la "$APPIMAGE_TOOL_DIR"
+          md5sum linuxdeploy-x86_64.AppImage linuxdeploy-plugin-qt-x86_64.AppImage appimagetool-x86_64.AppImage
 
           echo "=== Copying Wayland platform plugins ==="
           mkdir -p "$APP_DIR/usr/plugins/platforms"
@@ -436,21 +439,30 @@ stages:
               exit 1
           fi
 
-          echo "=== Bundling FFmpeg runtime libraries ==="
+          echo "=== Bundling FFmpeg runtime libraries (exact versions the plugin needs) ==="
           QT_FFMPEG_DIR="/opt/Qt/$(qt_version)/gcc_64/lib"
-          for ffmpeg_lib in libavcodec libavformat libavutil libswresample libswscale; do
-              if compgen -G "$APP_DIR/usr/lib/${ffmpeg_lib}.so.[0-9]*" > /dev/null; then
-                  echo "=== ${ffmpeg_lib} already bundled by linuxdeploy ==="
+          FFMPEG_PLUGIN="$APP_DIR/usr/plugins/multimedia/libffmpegmediaplugin.so"
+          if [ ! -f "$FFMPEG_PLUGIN" ]; then
+              echo "ERROR: $FFMPEG_PLUGIN was not deployed. The forced ffmpeg media backend cannot work without it."
+              exit 1
+          fi
+          FFMPEG_NEEDED="$(readelf -d "$FFMPEG_PLUGIN" | awk '/NEEDED/ {gsub(/[][]/, "", $NF); if ($NF ~ /^lib(avcodec|avformat|avutil|swresample|swscale)\.so\./) print $NF}')"
+          if [ -z "$FFMPEG_NEEDED" ]; then
+              echo "ERROR: libffmpegmediaplugin.so declares no ffmpeg library dependencies (unexpected ABI change?)."
+              exit 1
+          fi
+          for dep in $FFMPEG_NEEDED; do
+              if [ -f "$APP_DIR/usr/lib/$dep" ]; then
+                  echo "=== $dep already bundled by linuxdeploy ==="
                   continue
               fi
-              ffmpeg_src="$(find "$QT_FFMPEG_DIR" -maxdepth 1 -name "${ffmpeg_lib}.so.[0-9]*" | sort | head -n 1)"
+              ffmpeg_src="$(find "$QT_FFMPEG_DIR" -maxdepth 1 -name "$dep" | head -n 1)"
               if [ -z "$ffmpeg_src" ]; then
-                  echo "ERROR: ${ffmpeg_lib} not found in $QT_FFMPEG_DIR. The Qt ffmpeg media backend cannot load without it."
+                  echo "ERROR: $dep (required by libffmpegmediaplugin.so) not found in $QT_FFMPEG_DIR."
                   exit 1
               fi
-              ffmpeg_soname="$(basename "$ffmpeg_src" | sed -E 's/(.*\.so\.[0-9]+).*/\1/')"
-              cp -L "$ffmpeg_src" "$APP_DIR/usr/lib/$ffmpeg_soname"
-              echo "=== Bundled $ffmpeg_soname ==="
+              cp -L "$ffmpeg_src" "$APP_DIR/usr/lib/$dep"
+              echo "=== Bundled $dep ==="
           done
 
           echo "=== Pruning unused QML submodules ==="
@@ -459,11 +471,6 @@ stages:
                   find "$APP_DIR/usr/bin/qml/${qml_module}" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
               fi
           done
-
-          echo "=== Patching AppRun to force ffmpeg backend ==="
-          sed -i '2i export PA_APPIMAGE_DIR=$(cd "$(dirname "$APPIMAGE")" && pwd)' "$APP_DIR/AppRun"
-          sed -i '2i export QT_MEDIA_BACKEND=ffmpeg' "$APP_DIR/AppRun"
-          sed -i '2i if [ -n "$WAYLAND_DISPLAY" ] && [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=wayland; elif [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=xcb; fi' "$APP_DIR/AppRun"
 
           cat > "$APP_DIR/usr/share/integrate.sh" <<'EOF'
           #!/bin/sh
@@ -488,7 +495,43 @@ stages:
           exit 0
           EOF
 
-          sed -i '2i sh "$APPDIR/usr/share/integrate.sh" >/dev/null 2>&1 || true' "$APP_DIR/AppRun"
+          echo "=== Rebuilding AppRun (ffmpeg backend + integration) ==="
+          # Do not patch the linuxdeploy AppRun with sed -i: if AppRun is emitted as a link to the entry
+          # binary, sed -i follows the link and silently replaces the launcher with a corrupted copy of
+          # the executable, which segfaults instantly when the AppImage runtime execs it. Instead build
+          # a fresh wrapper that sets the runtime environment and chains to the real runner.
+          if [ -f "$APP_DIR/AppRun" ] && file -b "$APP_DIR/AppRun" | grep -qi "shell script"; then
+              chmod +x "$APP_DIR/AppRun"
+              mv "$APP_DIR/AppRun" "$APP_DIR/AppRun.generated"
+              APPRUN_CHAIN='$APPDIR/AppRun.generated'
+          else
+              echo "WARNING: linuxdeploy AppRun is not a shell script ($(file -b "$APP_DIR/AppRun" 2>/dev/null || echo missing)). Writing a standalone launcher."
+              APPRUN_CHAIN='$APPDIR/usr/bin/SerialPrograms'
+          fi
+          {
+              echo '#!/usr/bin/env bash'
+              echo 'APPDIR="${APPDIR:-$(cd "$(dirname "$0")" && pwd)}"'
+              echo 'export APPDIR'
+              echo 'export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"'
+              echo 'export QT_PLUGIN_PATH="$APPDIR/usr/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"'
+              echo 'export XDG_DATA_DIRS="$APPDIR/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"'
+              echo '# gstreamer was removed from packaging; ffmpeg is the only bundled media backend.'
+              echo 'export QT_MEDIA_BACKEND=ffmpeg'
+              echo '# Mesa VA-API drivers (radeonsi_drv_video.so) segfault when Qt tears down the ffmpeg'
+              echo '# hardware-decode context at thread exit. Software decoding is sufficient here.'
+              echo 'export QT_FFMPEG_HWACCEL=none'
+              echo 'if [ -n "$WAYLAND_DISPLAY" ] && [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=wayland; elif [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=xcb; fi'
+              echo '# Folder containing the AppImage; Firmware/Resources are deployed next to it.'
+              echo 'if [ -n "$APPIMAGE" ]; then export PA_APPIMAGE_DIR="$(cd "$(dirname "$APPIMAGE")" && pwd)"; fi'
+              echo 'sh "$APPDIR/usr/share/integrate.sh" >/dev/null 2>&1 || true'
+              echo "exec \"$APPRUN_CHAIN\" \"\$@\""
+          } > "$APP_DIR/AppRun.new"
+          chmod +x "$APP_DIR/AppRun.new"
+          mv "$APP_DIR/AppRun.new" "$APP_DIR/AppRun"
+          if ! file -b "$APP_DIR/AppRun" | grep -qi "shell script"; then
+              echo "ERROR: Generated AppRun is not a shell script."
+              exit 1
+          fi
 
           echo "=== Packaging AppImage ==="
           ./appimagetool-x86_64.AppImage AppDir
