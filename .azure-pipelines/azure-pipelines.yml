@@ -400,15 +400,17 @@ stages:
           unzip -q "$DISCORD_ZIP" -d "$SRC_DIR/3rdPartyBinaries"
           DISCORD_SO="$DISCORD_DIR/lib/release/libdiscord_partner_sdk.so"
 
-          echo "=== Downloading linuxdeploy, Qt plugin, AppImage tool ==="
+          echo "=== Copying linuxdeploy, Qt plugin, AppImage tool ==="
+          APPIMAGE_TOOL_DIR="/opt/linuxdeploy"
           cd "$BUILD_DIR"
-          wget -nv https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-          wget -nv https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
-          wget -nv https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          #wget -nv https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh
-          chmod +x linuxdeploy-*.AppImage
-          chmod +x appimagetool-x86_64.AppImage
-          #chmod +x linuxdeploy-plugin-gstreamer.sh
+
+          for tool in linuxdeploy-x86_64.AppImage linuxdeploy-plugin-qt-x86_64.AppImage appimagetool-x86_64.AppImage; do
+              if [ ! -f "$APPIMAGE_TOOL_DIR/$tool" ]; then
+                  echo "ERROR: $APPIMAGE_TOOL_DIR/$tool is missing on the build agent. See the setup steps above."
+                  exit 1
+              fi
+              cp "$APPIMAGE_TOOL_DIR/$tool" .
+          done
 
           echo "=== Copying Wayland platform plugins ==="
           mkdir -p "$APP_DIR/usr/plugins/platforms"
@@ -430,7 +432,7 @@ stages:
           echo "=== Running linuxdeploy to package AppImage ==="
           export QMAKE="/opt/Qt/$(qt_version)/gcc_64/bin/qmake"
           export EXTRA_QT_MODULES="multimedia"
-          export LINUXDEPLOY_EXCLUDED_LIBRARIES="libqsql*;libqtexttospeech*"
+          export LINUXDEPLOY_EXCLUDED_LIBRARIES="libqsql*;libqtexttospeech*;libgstreamer*;libgst*"
           ./linuxdeploy-x86_64.AppImage \
               --appdir "$APP_DIR" \
               -d "$APP_DIR/usr/share/applications/com.gameautomation.SerialPrograms.desktop" \
@@ -457,6 +459,23 @@ stages:
               echo "ERROR: libQt6MultimediaQuick not found in $MMQ_LIB_DIR. Qt's Multimedia module needs the MultimediaQuick companion library (Qt >= 6.8) for the QML video backend."
               exit 1
           fi
+
+          echo "=== Bundling FFmpeg runtime libraries ==="
+          QT_FFMPEG_DIR="/opt/Qt/$(qt_version)/gcc_64/lib"
+          for ffmpeg_lib in libavcodec libavformat libavutil libswresample libswscale; do
+              if compgen -G "$APP_DIR/usr/lib/${ffmpeg_lib}.so.[0-9]*" > /dev/null; then
+                  echo "=== ${ffmpeg_lib} already bundled by linuxdeploy ==="
+                  continue
+              fi
+              ffmpeg_src="$(find "$QT_FFMPEG_DIR" -maxdepth 1 -name "${ffmpeg_lib}.so.[0-9]*" | sort | head -n 1)"
+              if [ -z "$ffmpeg_src" ]; then
+                  echo "ERROR: ${ffmpeg_lib} not found in $QT_FFMPEG_DIR. The Qt ffmpeg media backend cannot load without it."
+                  exit 1
+              fi
+              ffmpeg_soname="$(basename "$ffmpeg_src" | sed -E 's/(.*\.so\.[0-9]+).*/\1/')"
+              cp -L "$ffmpeg_src" "$APP_DIR/usr/lib/$ffmpeg_soname"
+              echo "=== Bundled $ffmpeg_soname ==="
+          done
 
           echo "=== Pruning unused QML submodules ==="
           for qml_module in QtQml QtQuick QtMultimedia; do
