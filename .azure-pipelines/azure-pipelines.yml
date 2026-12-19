@@ -79,55 +79,26 @@ stages:
           displayName: 'Set Build Number to Version'
 
 ###########################################
-#             WAKE SIGNAL                 #
-###########################################
-
-- template: templates/sleep-wake-signal.yml
-  parameters:
-    stageName: Wake_Windows
-    displayName: 'Send Wake Signal (Windows)'
-    dependsOn: Set_Build_Number
-    poolName: AlarmClock
-    action: Wake
-    target: Windows
-    condition: |
-        and(
-          succeeded(),
-          or(
-            eq('${{ parameters.targetOS }}', 'Windows'),
-            eq('${{ parameters.targetOS }}', 'All')
-          )
-        )
-
-- template: templates/sleep-wake-signal.yml
-  parameters:
-    stageName: Wake_Linux
-    displayName: 'Send Wake Signal (Linux)'
-    dependsOn: Set_Build_Number
-    poolName: AlarmClock
-    action: Wake
-    target: Linux
-    condition: |
-        and(
-          succeeded(),
-          or(
-            eq('${{ parameters.targetOS }}', 'Linux'),
-            eq('${{ parameters.targetOS }}', 'All')
-          )
-        )
-
-###########################################
 #         WINDOWS BUILD JOB               #
 ###########################################
+# The wake job runs on the always-on AlarmClock host before the build job, so re-running
+# this stage after a failure wakes the sleeping build machine again.
 
 - stage: Windows_Build_x64
   displayName: Windows Build x64
   dependsOn:
-    - Wake_Windows
+    - Set_Build_Number
   condition: and(succeeded(), or(eq('${{ parameters.targetOS }}', 'Windows'), eq('${{ parameters.targetOS }}', 'All')))
 
   jobs:
+  - template: templates/sleep-wake-signal.yml
+    parameters:
+      jobName: Wake_Windows
+      action: Wake
+      target: Windows
+
   - job: Windows
+    dependsOn: Wake_Windows
     timeoutInMinutes: 45
     cancelTimeoutInMinutes: 1
     displayName: Windows
@@ -296,15 +267,24 @@ stages:
 ###########################################
 #         LINUX BUILD JOB                 #
 ###########################################
+# The wake job runs on the always-on AlarmClock host before the build job, so re-running
+# this stage after a failure wakes the sleeping build machine again.
 
 - stage: Linux_Build_x64
   displayName: Linux Build x64
   dependsOn:
-    - Wake_Linux
+    - Set_Build_Number
   condition: and(succeeded(), or(eq('${{ parameters.targetOS }}', 'Linux'), eq('${{ parameters.targetOS }}', 'All')))
 
   jobs:
+  - template: templates/sleep-wake-signal.yml
+    parameters:
+      jobName: Wake_Linux
+      action: Wake
+      target: Linux
+
   - job: Ubuntu
+    dependsOn: Wake_Linux
     timeoutInMinutes: 45
     cancelTimeoutInMinutes: 1
     displayName: Ubuntu
@@ -634,19 +614,20 @@ stages:
 ###########################################
 # Wake in case we're running just Linux or MacOS, or re-running a failed build.
 
-- template: templates/sleep-wake-signal.yml
-  parameters:
-    stageName: Wake_Symbols
-    displayName: 'Send Wake Signal (Windows)'
-    dependsOn:
-      - Windows_Build_x64
-      - Linux_Build_x64
-      - MacOS_Build_ARM64
-      - MacOS_Build_x64
-    poolName: AlarmClock
-    action: Wake
-    target: Windows
-    condition: succeeded()
+- stage: Wake_Symbols
+  displayName: 'Send Wake Signal (Windows)'
+  dependsOn:
+    - Windows_Build_x64
+    - Linux_Build_x64
+    - MacOS_Build_ARM64
+    - MacOS_Build_x64
+  condition: succeeded()
+  jobs:
+    - template: templates/sleep-wake-signal.yml
+      parameters:
+        jobName: SendWakeSignal
+        action: Wake
+        target: Windows
 
 ##########################################
 #          UPLOAD DEBUG SYMBOLS          #
@@ -674,43 +655,38 @@ stages:
 #              SLEEP SIGNAL               #
 ###########################################
 
-- template: templates/sleep-wake-signal.yml
-  parameters:
-    stageName: Sleep_Windows
-    displayName: 'Send Sleep Signal (Windows)'
-    dependsOn:
-      - Upload_Debug_Symbols
-      - Wake_Windows
-    poolName: AlarmClock
-    action: Sleep
-    target: Windows
-    condition: |
-        and(
-          in(dependencies.Wake_Windows.result, 'Succeeded'),
-          or(
-            eq('${{ parameters.targetOS }}', 'Windows'),
-            eq('${{ parameters.targetOS }}', 'All')
-          )
-        )
+# Sleep the Windows host if this run built on it, or if Wake_Symbols woke it for symbol upload
+# (Linux/MacOS-only runs). The job's ping check skips the pulse if the host is already asleep.
 
-- template: templates/sleep-wake-signal.yml
-  parameters:
-    stageName: Sleep_Linux
-    displayName: 'Send Sleep Signal (Linux)'
-    dependsOn:
-      - Upload_Debug_Symbols
-      - Wake_Linux
-    poolName: AlarmClock
-    action: Sleep
-    target: Linux
-    condition: |
-        and(
-          in(dependencies.Wake_Linux.result, 'Succeeded'),
-          or(
-            eq('${{ parameters.targetOS }}', 'Linux'),
-            eq('${{ parameters.targetOS }}', 'All')
-          )
-        )
+- stage: Sleep_Windows
+  displayName: 'Send Sleep Signal (Windows)'
+  dependsOn:
+    - Upload_Debug_Symbols
+    - Wake_Symbols
+  condition: |
+      or(
+        eq('${{ parameters.targetOS }}', 'Windows'),
+        eq('${{ parameters.targetOS }}', 'All'),
+        in(dependencies.Wake_Symbols.result, 'Succeeded')
+      )
+  jobs:
+    - template: templates/sleep-wake-signal.yml
+      parameters:
+        jobName: SendSleepSignal
+        action: Sleep
+        target: Windows
+
+- stage: Sleep_Linux
+  displayName: 'Send Sleep Signal (Linux)'
+  dependsOn:
+    - Upload_Debug_Symbols
+  condition: or(eq('${{ parameters.targetOS }}', 'Linux'), eq('${{ parameters.targetOS }}', 'All'))
+  jobs:
+    - template: templates/sleep-wake-signal.yml
+      parameters:
+        jobName: SendSleepSignal
+        action: Sleep
+        target: Linux
 
 ##########################################
 #          ARTIFACT VALIDATION           #
