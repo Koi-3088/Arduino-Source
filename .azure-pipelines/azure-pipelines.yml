@@ -605,36 +605,22 @@ stages:
     versionPatch: ${{ parameters.versionPatch }}
     condition: and(succeeded(), or(eq('${{ parameters.targetOS }}', 'MacOS'), eq('${{ parameters.targetOS }}', 'All')))
 
-###########################################
-#             WAKE SIGNAL                 #
-###########################################
-# Wake in case we're running just Linux or MacOS, or re-running a failed build.
-
-- stage: Wake_Symbols
-  displayName: 'Send Wake Signal (Windows)'
-  dependsOn:
-    - Windows_Build_x64
-    - Linux_Build_x64
-    - MacOS_Build_ARM64
-    - MacOS_Build_x64
-  condition: succeeded()
-  jobs:
-    - template: templates/sleep-wake-signal.yml
-      parameters:
-        jobName: SendWakeSignal
-        action: Wake
-        target: Windows
-
 ##########################################
 #          UPLOAD DEBUG SYMBOLS          #
 ##########################################
+# The upload job runs on the Windows host, so a wake job runs on the always-on AlarmClock
+# host first, in case we're running just Linux or MacOS, or re-running a failed build.
 
 - template: templates/upload-symbols.yml
   parameters:
     stageName: Upload_Debug_Symbols
     displayName: 'Upload Debug Symbols'
     dependsOn:
-      - Wake_Symbols
+      - Windows_Build_x64
+      - Linux_Build_x64
+      - MacOS_Build_ARM64
+      - MacOS_Build_x64
+    wakeTarget: Windows
     platforms:
       - Windows
       - Linux
@@ -655,12 +641,11 @@ stages:
   displayName: 'Send Sleep Signal (Windows)'
   dependsOn:
     - Upload_Debug_Symbols
-    - Wake_Symbols
   condition: |
       or(
         eq('${{ parameters.targetOS }}', 'Windows'),
         eq('${{ parameters.targetOS }}', 'All'),
-        in(dependencies.Wake_Symbols.result, 'Succeeded')
+        in(dependencies.Upload_Debug_Symbols.result, 'Succeeded', 'Failed')
       )
   jobs:
     - template: templates/sleep-wake-signal.yml

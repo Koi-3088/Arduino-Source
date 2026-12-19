@@ -12,6 +12,7 @@ parameters:
   versionMinor: 0
   versionPatch: 0
   condition: ''
+  wakeTarget: '' # If set (e.g. 'Windows'), a relay wake job for that host runs on the AlarmClock pool before the upload.
 
 stages:
   - stage: ${{ parameters.stageName }}
@@ -20,8 +21,17 @@ stages:
     condition: ${{ parameters.condition }}
 
     jobs:
+      - ${{ if ne(parameters.wakeTarget, '') }}:
+        - template: sleep-wake-signal.yml
+          parameters:
+            jobName: Wake_${{ parameters.wakeTarget }}
+            action: Wake
+            target: ${{ parameters.wakeTarget }}
+
       - job: UploadSymbols
         displayName: 'Upload Debug Symbols'
+        ${{ if ne(parameters.wakeTarget, '') }}:
+          dependsOn: Wake_${{ parameters.wakeTarget }}
         pool:
           name: ${{ parameters.poolName }}
 
