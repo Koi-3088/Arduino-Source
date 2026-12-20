@@ -465,6 +465,34 @@ stages:
               echo "=== Bundled $dep ==="
           done
 
+          echo "=== Bundling libQt6WaylandClient (dropped by linuxdeploy-plugin-qt) ==="
+          # linuxdeploy-plugin-qt prunes libQt6WaylandClient as an unused Qt module, because the wayland
+          # plugins were copied into the AppDir manually instead of deployed by the plugin. Without it,
+          # libqwayland.so loads the host's libQt6WaylandClient, which mismatches the bundled Qt build
+          # and aborts with undefined Qt_6_PRIVATE_API symbols.
+          WAYLAND_LIB="/opt/Qt/$(qt_version)/gcc_64/lib/libQt6WaylandClient.so.6"
+          if [ ! -f "$WAYLAND_LIB" ]; then
+              echo "ERROR: $WAYLAND_LIB not found. Bundled wayland platform plugins cannot work without it."
+              exit 1
+          fi
+          cp -L "$WAYLAND_LIB" "$APP_DIR/usr/lib/libQt6WaylandClient.so.6"
+
+          echo "=== Verifying shipped plugins resolve against the bundled libraries ==="
+          plugin_dirs=""
+          for pd in platforms wayland-decoration-client wayland-graphics-integration-client wayland-shell-integration multimedia; do
+              if [ -d "$APP_DIR/usr/plugins/$pd" ]; then
+                  plugin_dirs="$plugin_dirs $APP_DIR/usr/plugins/$pd"
+              fi
+          done
+          while IFS= read -r plugin; do
+              unresolved="$(LD_LIBRARY_PATH="$APP_DIR/usr/lib" ldd -r "$plugin" 2>&1 | grep -aE "not found|undefined symbol" || true)"
+              if [ -n "$unresolved" ]; then
+                  echo "ERROR: unresolved dependencies in $plugin:"
+                  echo "$unresolved"
+                  exit 1
+              fi
+          done < <(find $plugin_dirs -name '*.so' 2>/dev/null)
+
           echo "=== Pruning unused QML submodules ==="
           for qml_module in QtQml QtQuick QtMultimedia; do
               if [ -d "$APP_DIR/usr/bin/qml/${qml_module}" ]; then
@@ -520,7 +548,9 @@ stages:
               echo '# Mesa VA-API drivers (radeonsi_drv_video.so) segfault when Qt tears down the ffmpeg'
               echo '# hardware-decode context at thread exit. Software decoding is sufficient here.'
               echo 'export QT_FFMPEG_HWACCEL=none'
-              echo 'if [ -n "$WAYLAND_DISPLAY" ] && [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=wayland; elif [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=xcb; fi'
+              echo '# Leave QT_QPA_PLATFORM unset: Qt auto-detects wayland vs xcb and falls back to'
+              echo '# xcb when the wayland plugin fails to load (an explicit value aborts instead).'
+
               echo '# Folder containing the AppImage; Firmware/Resources are deployed next to it.'
               echo 'if [ -n "$APPIMAGE" ]; then export PA_APPIMAGE_DIR="$(cd "$(dirname "$APPIMAGE")" && pwd)"; fi'
               echo 'sh "$APPDIR/usr/share/integrate.sh" >/dev/null 2>&1 || true'
