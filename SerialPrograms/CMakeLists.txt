@@ -126,24 +126,21 @@ if(NOT QT_MAJOR)
 endif()
 
 # Resolve the preferred Qt installation before calling find_package().
-# PREFERRED_QT_DIR is either a full Qt installation directory (the one
-# containing lib/cmake/Qt${QT_MAJOR}) or an installation root, in which case
-# the version/architecture directory <PREFERRED_QT_VER>/msvc2022_64 beneath
-# it is used. PREFERRED_QT_VER also pins the version passed to find_package.
+# PREFERRED_QT_DIR is the full Qt installation directory - the folder that
+# contains lib/cmake/Qt${QT_MAJOR}. CMakePresets.json holds the default;
+# -DPREFERRED_QT_DIR=<dir> on the cmake command line overrides it.
+# PREFERRED_QT_VER pins the version passed to find_package().
 if(WIN32 AND PREFERRED_QT_DIR AND PREFERRED_QT_VER)
-    if(EXISTS "${PREFERRED_QT_DIR}/lib/cmake/Qt${QT_MAJOR}")
-        set(QT_INSTALL_DIR "${PREFERRED_QT_DIR}")
-    else()
-        set(QT_INSTALL_DIR "${PREFERRED_QT_DIR}/${PREFERRED_QT_VER}/msvc2022_64")
-    endif()
+    set(QT_INSTALL_DIR "${PREFERRED_QT_DIR}")
     set(QT_CMAKE_DIR "${QT_INSTALL_DIR}/lib/cmake/Qt${QT_MAJOR}")
 
     if(NOT EXISTS "${QT_CMAKE_DIR}/Qt${QT_MAJOR}Config.cmake")
         message(FATAL_ERROR
-            "Could not find Qt${QT_MAJOR}Config.cmake in: ${QT_CMAKE_DIR}\n"
-            "PREFERRED_QT_DIR must be a Qt installation directory, or a root "
-            "containing <PREFERRED_QT_VER>/msvc2022_64 beneath it. Check them "
-            "in CMakePresets.json or the cmake command line."
+            "Could not find Qt${QT_MAJOR}Config.cmake in:\n  ${QT_CMAKE_DIR}\n"
+            "PREFERRED_QT_DIR was: ${PREFERRED_QT_DIR}\n"
+            "PREFERRED_QT_DIR must be the full Qt installation directory that "
+            "contains lib/cmake/Qt${QT_MAJOR}. Check it in CMakePresets.json "
+            "or the cmake command line."
         )
     endif()
 
