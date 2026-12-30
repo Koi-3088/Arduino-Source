@@ -128,7 +128,7 @@ stages:
           architecture: 'x64'
           compiler: 'MSVC'
           qt_version: '${{ parameters.qtVersion }}'
-          qt_dir: 'C:/Qt/$(qt_version)/msvc2022_64'
+          qt_dir: 'C:/Qt'
           cmake_preset: 'Publish'
           cmake_version_params: '-DVERSION_MAJOR=${{ parameters.versionMajor }} -DVERSION_MINOR=${{ parameters.versionMinor }} -DVERSION_PATCH=${{ parameters.versionPatch }} -DIS_BETA=${{ lower(eq(parameters.buildType, ''PrivateBeta'')) }}'
           cmake_additional_param: '-DPREFERRED_QT_DIR=$(qt_dir) -DPREFERRED_QT_VER=$(qt_version) -DPA_SDL=ON -DIS_AZURE_BUILD=TRUE'
@@ -307,7 +307,7 @@ stages:
           cmake_preset: 'RelWithDebInfo'
           linux_path: '/opt/Qt/$(qt_version)/gcc_64/lib/cmake:/opt/Qt/$(qt_version)/gcc_64/bin:/opt/Qt/$(qt_version)/gcc_64/plugins:$PATH'
           cmake_version_params: '-DVERSION_MAJOR=${{ parameters.versionMajor }} -DVERSION_MINOR=${{ parameters.versionMinor }} -DVERSION_PATCH=${{ parameters.versionPatch }} -DIS_BETA=${{ lower(eq(parameters.buildType, ''PrivateBeta'')) }}'
-          cmake_additional_param: '-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DPREFERRED_QT_DIR=$(qt_dir) -DPREFERRED_QT_VER=$(qt_version) -DPA_SDL=ON-DIS_AZURE_BUILD=TRUE'
+          cmake_additional_param: '-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DPREFERRED_QT_DIR=$(qt_dir) -DPREFERRED_QT_VER=$(qt_version) -DPA_SDL=ON -DIS_AZURE_BUILD=TRUE'
 
     pool:
       name: $(poolName)
