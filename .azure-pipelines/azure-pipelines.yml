@@ -131,7 +131,7 @@ stages:
           qt_dir: 'C:/Qt/$(qt_version)/msvc2022_64'
           cmake_preset: 'Publish'
           cmake_version_params: '-DVERSION_MAJOR=${{ parameters.versionMajor }} -DVERSION_MINOR=${{ parameters.versionMinor }} -DVERSION_PATCH=${{ parameters.versionPatch }} -DIS_BETA=${{ lower(eq(parameters.buildType, ''PrivateBeta'')) }}'
-          cmake_additional_param: '-DCMAKE_PREFIX_PATH=$(qt_dir)/lib/cmake -DPREFERRED_QT_DIR=$(qt_dir) -DPREFERRED_QT_VER=$(qt_version) -DPA_SDL=ON -DIS_AZURE_BUILD=TRUE'
+          cmake_additional_param: '-DPREFERRED_QT_DIR=$(qt_dir) -DPREFERRED_QT_VER=$(qt_version) -DPA_SDL=ON -DIS_AZURE_BUILD=TRUE'
 
     pool:
       name: $(poolName)
