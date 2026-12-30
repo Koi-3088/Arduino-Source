@@ -129,7 +129,8 @@ endif()
 # PREFERRED_QT_DIR is the full Qt installation directory - the folder that
 # contains lib/cmake/Qt${QT_MAJOR}. CMakePresets.json holds the default;
 # -DPREFERRED_QT_DIR=<dir> on the cmake command line overrides it.
-# PREFERRED_QT_VER pins the version passed to find_package().
+# PREFERRED_QT_VER must match the Qt version found at PREFERRED_QT_DIR
+# exactly (checked after find_package(), which only treats it as a floor).
 if(WIN32 AND PREFERRED_QT_DIR AND PREFERRED_QT_VER)
     set(QT_INSTALL_DIR "${PREFERRED_QT_DIR}")
     set(QT_CMAKE_DIR "${QT_INSTALL_DIR}/lib/cmake/Qt${QT_MAJOR}")
@@ -179,6 +180,17 @@ if(WIN32 AND PREFERRED_QT_DIR AND PREFERRED_QT_VER)
         GuiPrivate
         Svg
     )
+
+    # find_package() only treats its version argument as a floor, so require
+    # the found Qt to match PREFERRED_QT_VER exactly: the two parameters
+    # must describe the same Qt installation.
+    if(NOT Qt${QT_MAJOR}_VERSION VERSION_EQUAL "${PREFERRED_QT_VER}")
+        message(FATAL_ERROR
+            "Found Qt ${Qt${QT_MAJOR}_VERSION} in ${QT_INSTALL_DIR}, but "
+            "PREFERRED_QT_VER is ${PREFERRED_QT_VER}. PREFERRED_QT_DIR and "
+            "PREFERRED_QT_VER must name the same Qt installation."
+        )
+    endif()
 else()
     find_package(Qt${QT_MAJOR} REQUIRED COMPONENTS
         Widgets
